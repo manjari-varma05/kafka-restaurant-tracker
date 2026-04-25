@@ -1,0 +1,669 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RestaurantPulse — Real-time Kafka + Spark Analytics</title>
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700&family=DM+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --bg:#f9f0f4;
+  --surface:#ffffff;
+  --surface2:#fdf4f7;
+  --border:#970747;
+  --border-light:#d4729a;
+  --border-faint:#f0d0e0;
+  --pink:#970747;
+  --pink-light:#c0306e;
+  --pink-pale:#fce8f1;
+  --gold:#f5a623;--gold2:#e8901a;
+  --red:#c0306e;--green:#2a9d6f;--blue:#2e6fb5;
+  --text:#1a0a10;--muted:#7a4060;--accent:#970747;
+}
+body{background:var(--bg);color:var(--text);font-family:'DM Sans',sans-serif;font-size:14px;min-height:100vh;position:relative}
+body::before{content:'';position:fixed;inset:0;background:
+  radial-gradient(ellipse 700px 500px at 8% 15%, rgba(151,7,71,.04) 0%, transparent 70%),
+  radial-gradient(ellipse 600px 400px at 92% 75%, rgba(192,48,110,.03) 0%, transparent 70%),
+  radial-gradient(ellipse 500px 300px at 50% 98%, rgba(151,7,71,.03) 0%, transparent 70%);
+  pointer-events:none;z-index:0}
+body>*{position:relative;z-index:1}
+@keyframes floatFood{0%{transform:translateY(100vh) rotate(0deg);opacity:0}5%{opacity:0.04}90%{opacity:0.04}100%{transform:translateY(-120px) rotate(360deg);opacity:0}}
+.food-bg{position:fixed;inset:0;pointer-events:none;z-index:0;overflow:hidden}
+.food-bg span{position:absolute;font-size:40px;filter:blur(0.5px);user-select:none;animation:floatFood linear infinite}
+/* ── Header ── */
+.header{background:linear-gradient(135deg,#6b0232,#970747 50%,#c0306e 100%);border-bottom:2px solid #970747;padding:18px 28px;display:flex;align-items:center;justify-content:space-between}
+.logo{display:flex;align-items:center;gap:10px}
+.logo-icon{width:36px;height:36px;background:#fff;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:18px}
+.logo-text{font-family:'Playfair Display',serif;font-size:22px;color:#fff}
+.logo-sub{font-size:11px;color:rgba(255,255,255,.65);margin-top:1px}
+.live-badge{display:flex;align-items:center;gap:6px;background:rgba(255,255,255,.15);border:1px solid rgba(255,255,255,.35);padding:5px 12px;border-radius:20px;font-size:11px;color:#fff}
+.live-dot{width:7px;height:7px;background:#ff6b9d;border-radius:50%;animation:pulse 1.2s infinite}
+@keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.5;transform:scale(.8)}}
+/* ── Ticker ── */
+.stream-bar{background:#970747;border-bottom:1px solid #7a035a;padding:7px 28px;font-size:11px;color:rgba(255,255,255,.8);overflow:hidden;white-space:nowrap}
+.stream-bar span{color:#ffd0e8;font-weight:600}
+.ticker{display:inline-block;animation:ticker 32s linear infinite}
+@keyframes ticker{0%{transform:translateX(100vw)}100%{transform:translateX(-100%)}}
+/* ── Layout ── */
+.main{padding:20px 28px}
+.kpi-row{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:22px}
+/* KPI cards — white bg, pink border, coloured top stripe */
+.kpi{background:#fff;border:1.5px solid var(--border);border-radius:10px;padding:14px 16px;position:relative;overflow:hidden;box-shadow:0 2px 8px rgba(151,7,71,.08)}
+.kpi::after{content:'';position:absolute;top:0;left:0;right:0;height:3px}
+.kpi.gold::after{background:linear-gradient(90deg,#970747,var(--gold))}
+.kpi.green::after{background:linear-gradient(90deg,#970747,var(--green))}
+.kpi.blue::after{background:linear-gradient(90deg,#970747,var(--blue))}
+.kpi.red::after{background:linear-gradient(90deg,#970747,#c0306e)}
+.kpi-label{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.8px;margin-bottom:6px}
+.kpi-value{font-size:26px;font-weight:600;line-height:1;color:var(--text)}
+.kpi-change{font-size:11px;margin-top:5px}
+.up{color:var(--green)}.down{color:var(--red)}
+/* ── Grid layouts ── */
+.grid2{display:grid;grid-template-columns:1.4fr 1fr;gap:14px;margin-bottom:22px}
+/* Cards — white bg, pink border */
+.card{background:#fff;border:1.5px solid var(--border);border-radius:10px;padding:16px;box-shadow:0 2px 10px rgba(151,7,71,.07)}
+.card-title{font-size:12px;color:var(--pink);text-transform:uppercase;letter-spacing:.7px;margin-bottom:14px;display:flex;align-items:center;justify-content:space-between;font-weight:600}
+.card-title span{color:var(--muted);font-size:10px;font-weight:400}
+/* Restaurant rows */
+.rest-row{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--border-faint)}
+.rest-row:last-child{border-bottom:none}
+.rank{width:22px;height:22px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;flex-shrink:0}
+.r1{background:#fce8f1;color:#970747;border:1px solid #970747}
+.r2{background:#f5f5f5;color:#555;border:1px solid #ccc}
+.r3{background:#fff4e8;color:#c07000;border:1px solid #e8a040}
+.rn{background:#fdf4f7;color:var(--muted);border:1px solid var(--border-faint)}
+.rest-info{flex:1}
+.rest-name{font-weight:500;font-size:13px;color:var(--text)}
+.rest-cuisine{font-size:11px;color:var(--muted)}
+.rest-metrics{text-align:right}
+.rest-score{font-size:15px;font-weight:600;color:#970747}
+.rest-orders{font-size:11px;color:var(--muted)}
+.bar-wrap{margin-top:3px;height:3px;background:var(--border-faint);border-radius:2px;width:60px;margin-left:auto}
+.bar-fill{height:3px;border-radius:2px;background:linear-gradient(90deg,#c0306e,#970747);transition:width .5s}
+/* Sentiment */
+.sent-row{display:flex;align-items:center;gap:8px;padding:6px 0}
+.sent-label{font-size:12px;flex:0 0 80px;color:var(--muted)}
+.sent-bar-wrap{flex:1;height:8px;background:var(--border-faint);border-radius:4px;overflow:hidden}
+.sent-fill{height:100%;border-radius:4px;transition:width .6s}
+.sent-pos{background:var(--green)}
+.sent-neu{background:var(--blue)}
+.sent-neg{background:#c0306e}
+.sent-pct{font-size:12px;font-weight:500;min-width:32px;text-align:right}
+/* Grid 3 */
+.grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;margin-bottom:22px}
+/* Kafka event stream */
+.event-list{display:flex;flex-direction:column;gap:6px;max-height:220px;overflow:hidden}
+.event-item{display:flex;align-items:flex-start;gap:8px;padding:8px 10px;background:var(--surface2);border:1px solid var(--border-faint);border-radius:7px;animation:slideIn .4s ease}
+@keyframes slideIn{from{opacity:0;transform:translateX(-8px)}to{opacity:1;transform:translateX(0)}}
+.evt-dot{width:8px;height:8px;border-radius:50%;flex-shrink:0;margin-top:3px}
+.evt-text{font-size:12px;color:var(--text);line-height:1.4}
+.evt-time{font-size:10px;color:var(--muted)}
+/* Heatmap — cells use pink scale, inside each card is white */
+.heatmap-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:3px;margin-top:4px}
+.heatmap-label{display:grid;grid-template-columns:repeat(7,1fr);gap:3px;margin-bottom:4px}
+.hm-lbl{font-size:9px;color:var(--muted);text-align:center}
+.hm-cell{height:28px;border-radius:4px;display:flex;align-items:center;justify-content:center;font-size:9px;font-weight:500;transition:all .3s;border:1px solid rgba(151,7,71,.1)}
+.legend-row{display:flex;align-items:center;gap:6px;margin-top:8px}
+.leg-item{display:flex;align-items:center;gap:4px;font-size:10px;color:var(--muted)}
+.leg-sq{width:10px;height:10px;border-radius:2px}
+/* Cuisine grid */
+.cuisine-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.cuis-item{display:flex;align-items:center;gap:8px;padding:7px;background:#fff;border-radius:7px;border:1px solid var(--border-faint);border-left:2px solid transparent;transition:border-color .3s}
+.cuis-item:hover{border-left-color:#970747;border-color:var(--border)}
+/* Thumbs */
+.rest-thumb{width:32px;height:32px;border-radius:50%;flex-shrink:0;overflow:hidden;border:1.5px solid #970747;box-shadow:0 0 0 1px rgba(151,7,71,.15)}
+.rest-thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.cuis-icon{width:36px;height:36px;border-radius:7px;overflow:hidden;flex-shrink:0;border:1px solid var(--border)}
+.cuis-icon img{width:100%;height:100%;object-fit:cover;display:block}
+.cuis-name{font-size:12px;font-weight:500;color:var(--text)}
+.cuis-cnt{font-size:11px;color:var(--muted)}
+/* Footer */
+.footer{padding:14px 28px;border-top:1.5px solid var(--border);display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--muted);background:#fff}
+.tag{background:var(--pink-pale);border:1px solid var(--border);padding:3px 8px;border-radius:4px;font-size:10px;color:#970747;font-weight:500}
+</style>
+</head>
+<body>
+<div class="food-bg" aria-hidden="true">
+  <span style="left:5%;animation-duration:28s;animation-delay:0s">🍛</span>
+  <span style="left:18%;animation-duration:22s;animation-delay:-6s">🍕</span>
+  <span style="left:32%;animation-duration:30s;animation-delay:-12s">🍔</span>
+  <span style="left:47%;animation-duration:25s;animation-delay:-4s">🌮</span>
+  <span style="left:61%;animation-duration:27s;animation-delay:-18s">🍜</span>
+  <span style="left:75%;animation-duration:20s;animation-delay:-9s">🥘</span>
+  <span style="left:88%;animation-duration:32s;animation-delay:-2s">🍱</span>
+  <span style="left:12%;animation-duration:24s;animation-delay:-15s">🍖</span>
+  <span style="left:55%;animation-duration:26s;animation-delay:-22s">🧆</span>
+  <span style="left:82%;animation-duration:29s;animation-delay:-7s">🫕</span>
+</div>
+
+<div class="header">
+  <div class="logo">
+    <div class="logo-icon">🍽</div>
+    <div>
+      <div class="logo-text">RestaurantPulse</div>
+      <div class="logo-sub">Apache Kafka + Spark Streaming Analytics</div>
+    </div>
+  </div>
+  <div style="display:flex;align-items:center;gap:12px">
+    <div class="tag">Zomato Dataset</div>
+    <div class="tag">HDFS Storage</div>
+    <div class="live-badge"><div class="live-dot"></div>LIVE STREAM</div>
+  </div>
+</div>
+
+<div class="stream-bar">
+  <div class="ticker">
+    📨 Kafka Topic: restaurant-reviews &nbsp;|&nbsp; <span>+127</span> events/sec &nbsp;|&nbsp;
+    New review: "Spice Garden" ★★★★★ — "Absolutely loved the biryani!" &nbsp;|&nbsp;
+    Order spike detected: "The Smoke House Deli" → <span>+340% vs last hour</span> &nbsp;|&nbsp;
+    Spark job completed: <span>sentiment_agg_v2</span> in 2.3s &nbsp;|&nbsp;
+    HDFS write: <span>restaurant_events_2024/partition=hour=14</span> &nbsp;|&nbsp;
+    New review: "Truffles" ★★★☆☆ — "Good ambiance, average food" &nbsp;|&nbsp;
+    Kafka consumer lag: <span>12ms</span> — healthy &nbsp;|&nbsp;
+    Trending: "Meghana Foods" surging in Koramangala &nbsp;|&nbsp;
+  </div>
+</div>
+
+<div class="main">
+
+  <div class="kpi-row">
+    <div class="kpi gold">
+      <div class="kpi-label">Reviews Ingested</div>
+      <div class="kpi-value" id="kpi1">248,391</div>
+      <div class="kpi-change up" id="kpi1c">▲ 1,247 this min</div>
+    </div>
+    <div class="kpi green">
+      <div class="kpi-label">Avg Sentiment Score</div>
+      <div class="kpi-value" id="kpi2">7.8</div>
+      <div class="kpi-change up">▲ +0.3 from yesterday</div>
+    </div>
+    <div class="kpi blue">
+      <div class="kpi-label">Kafka Events/sec</div>
+      <div class="kpi-value" id="kpi3">127</div>
+      <div class="kpi-change up">▲ Peak: 450 e/s</div>
+    </div>
+    <div class="kpi red">
+      <div class="kpi-label">Restaurants Tracked</div>
+      <div class="kpi-value">9,551</div>
+      <div class="kpi-change" style="color:var(--muted)">Bengaluru Region</div>
+    </div>
+  </div>
+
+  <div class="grid2">
+    <div class="card">
+      <div class="card-title">🏆 Top Trending Restaurants <span id="updated">Updated 0s ago</span></div>
+      <div id="rest-list">
+        <div style="padding:18px 0;text-align:center;color:var(--muted);font-size:12px;letter-spacing:.5px">
+          ⏳ Connecting to Kafka stream…
+        </div>
+      </div>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:14px">
+      <div class="card">
+        <div class="card-title">😊 Sentiment Analysis (Spark NLP)</div>
+        <div class="sent-row"><div class="sent-label">Positive</div><div class="sent-bar-wrap"><div class="sent-fill sent-pos" id="s-pos" style="width:64%"></div></div><div class="sent-pct up" id="s-pos-v">64%</div></div>
+        <div class="sent-row"><div class="sent-label">Neutral</div><div class="sent-bar-wrap"><div class="sent-fill sent-neu" id="s-neu" style="width:22%"></div></div><div class="sent-pct" style="color:var(--blue)" id="s-neu-v">22%</div></div>
+        <div class="sent-row"><div class="sent-label">Negative</div><div class="sent-bar-wrap"><div class="sent-fill sent-neg" id="s-neg" style="width:14%"></div></div><div class="sent-pct down" id="s-neg-v">14%</div></div>
+        <div style="margin-top:10px;font-size:10px;color:var(--muted)">Based on 248K reviews · Kafka consumer: restaurant-sentiment-topic</div>
+      </div>
+      <div class="card">
+        <div class="card-title">🍛 Top Cuisines by Volume</div>
+        <div class="cuisine-grid">
+          <div class="cuis-item"><div class="cuis-icon"><img src="https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?w=72&h=72&fit=crop&auto=format" alt="Biryani"></div><div><div class="cuis-name">Biryani</div><div class="cuis-cnt">18,240 reviews</div></div></div>
+          <div class="cuis-item"><div class="cuis-icon"><img src="https://images.unsplash.com/photo-1565299624946-b28f40a0ae38?w=72&h=72&fit=crop&auto=format" alt="Pizza"></div><div><div class="cuis-name">Pizza</div><div class="cuis-cnt">14,107 reviews</div></div></div>
+          <div class="cuis-item"><div class="cuis-icon"><img src="https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=72&h=72&fit=crop&auto=format" alt="Burger"></div><div><div class="cuis-name">Burgers</div><div class="cuis-cnt">11,562 reviews</div></div></div>
+          <div class="cuis-item"><div class="cuis-icon"><img src="https://images.unsplash.com/photo-1630383249896-424e482df921?w=72&h=72&fit=crop&auto=format" alt="South Indian"></div><div><div class="cuis-name">S. Indian</div><div class="cuis-cnt">9,874 reviews</div></div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="grid3">
+    <div class="card" style="grid-column:1/2">
+      <div class="card-title">📊 Orders/Hour — Top 3 Restaurants</div>
+      <div style="position:relative;height:180px"><canvas id="lineChart" aria-label="Hourly orders chart for top 3 restaurants" role="img"></canvas></div>
+    </div>
+    <div class="card">
+      <div class="card-title">🗓 Weekly Activity Heatmap (HDFS)</div>
+      <div class="heatmap-label">
+        <div class="hm-lbl">Mon</div><div class="hm-lbl">Tue</div><div class="hm-lbl">Wed</div>
+        <div class="hm-lbl">Thu</div><div class="hm-lbl">Fri</div><div class="hm-lbl">Sat</div><div class="hm-lbl">Sun</div>
+      </div>
+      <div class="heatmap-grid" id="heatmap"></div>
+      <div class="legend-row">
+        <div class="leg-item"><div class="leg-sq" style="background:rgba(255,240,248,.8);border:1px solid rgba(151,7,71,.2)"></div>Low</div>
+        <div class="leg-item"><div class="leg-sq" style="background:rgba(220,100,155,.6)"></div>Med</div>
+        <div class="leg-item"><div class="leg-sq" style="background:#970747"></div>High</div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-title">⚡ Kafka Event Stream</div>
+      <div class="event-list" id="events"></div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-bottom:22px">
+    <div class="card-title">📈 Real-time Rating Trend (Spark Window: 5min) <span id="spark-ts"></span></div>
+    <div style="position:relative;height:120px"><canvas id="sparkChart" aria-label="Real-time rating trend sparkline" role="img"></canvas></div>
+  </div>
+
+</div>
+
+<div class="footer">
+  <div>Dataset: <strong style="color:var(--text)">Zomato Bengaluru Restaurants</strong> (Kaggle) &nbsp;·&nbsp;
+    <a href="https://www.kaggle.com/datasets/himanshupoddar/zomato-bangalore-restaurants" style="color:var(--gold)" target="_blank">kaggle.com/datasets/zomato-bangalore-restaurants</a>
+  </div>
+  <div style="display:flex;gap:8px">
+    <div class="tag">Kafka 3.6</div>
+    <div class="tag">Spark 3.5</div>
+    <div class="tag">Hadoop 3.3</div>
+    <div class="tag">Hive 3.1</div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+<script>
+/* ─────────────────────────────────────────────────────────────────────────
+   IMAGE MAP  — keyed by lowercase name keyword → stable Unsplash URL.
+   Falls back to a generic food plate when nothing matches.
+───────────────────────────────────────────────────────────────────────── */
+const IMG_MAP = [
+  { keys:['meghana','biryani','kebab','hyderabad','paradise','dum'],
+    url:'https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?w=64&h=64&fit=crop&auto=format' },
+  { keys:['truffle','burger','mcdonald','kfc','subway','bun','smash'],
+    url:'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=64&h=64&fit=crop&auto=format' },
+  { keys:['spice','dosa','idli','udupi','sagar','darshini','south','vidyarthi','anand','thali','masa'],
+    url:'https://images.unsplash.com/photo-1630383249896-424e482df921?w=64&h=64&fit=crop&auto=format' },
+  { keys:['smoke','deli','continental','brewpub','toit','social','fatty','western','bistro'],
+    url:'https://images.unsplash.com/photo-1544025162-d76694265947?w=64&h=64&fit=crop&auto=format' },
+  { keys:['barbeque','bbq','grill','charcoal','peshwa','punjab','tandoor'],
+    url:'https://images.unsplash.com/photo-1529543544282-ea669407fca3?w=64&h=64&fit=crop&auto=format' },
+  { keys:['pizza','italian','pasta','romano','laziz'],
+    url:'https://images.unsplash.com/photo-1565299624946-b28f40a0ae38?w=64&h=64&fit=crop&auto=format' },
+  { keys:['chinese','wok','noodle','dragon','mainland','panda','asian'],
+    url:'https://images.unsplash.com/photo-1529692236671-f1f6cf9683ba?w=64&h=64&fit=crop&auto=format' },
+  { keys:['dessert','ice cream','cake','bakery','sweet','brownie','waffle'],
+    url:'https://images.unsplash.com/photo-1551024601-bec78aea704b?w=64&h=64&fit=crop&auto=format' },
+  { keys:['cafe','coffee','brew','roast','barista','third wave'],
+    url:'https://images.unsplash.com/photo-1501339847302-ac426a4a7cbb?w=64&h=64&fit=crop&auto=format' },
+];
+const IMG_FALLBACK = 'https://images.unsplash.com/photo-1504674900247-0877df9cc836?w=64&h=64&fit=crop&auto=format';
+
+// Resolve image by name keyword matching; cache result to prevent flicker on re-render
+const thumbCache = {};
+function getThumb(name) {
+  if (thumbCache[name]) return thumbCache[name];
+  const lower = (name || '').toLowerCase();
+  const match = IMG_MAP.find(e => e.keys.some(k => lower.includes(k)));
+  thumbCache[name] = match ? match.url : IMG_FALLBACK;
+  return thumbCache[name];
+}
+
+const RANK_CLASS = ['r1','r2','r3','rn','rn','rn'];
+
+/* ─────────────────────────────────────────────────────────────────────────
+   CUISINE / LOCATION LABEL
+   Shows "Cuisine · Area" in the .rest-cuisine subtitle.
+   Derives cuisine from name keywords; uses API location when available.
+───────────────────────────────────────────────────────────────────────── */
+const CUISINE_KEYWORDS = [
+  { k:['meghana','biryani','hyderabad','dum','paradise'], c:'Biryani'       },
+  { k:['truffle','burger','smash','bun'],                 c:'Burgers'       },
+  { k:['dosa','idli','udupi','sagar','darshini','vidyarthi','anand','south','thali'], c:'South Indian' },
+  { k:['smoke','deli','continental','bistro','western'],  c:'Continental'   },
+  { k:['barbeque','bbq','grill','tandoor','punjab'],      c:'BBQ'           },
+  { k:['pizza','pasta','italian'],                        c:'Pizza'         },
+  { k:['chinese','wok','noodle','dragon','asian'],        c:'Chinese'       },
+  { k:['cafe','coffee','brew'],                           c:'Café'          },
+  { k:['dessert','ice cream','cake','bakery','sweet'],    c:'Desserts'      },
+];
+const AREA_FALLBACKS = ['Koramangala','Indiranagar','HSR Layout','Jayanagar','Whitefield','MG Road'];
+let areaIdx = 0;
+
+function getCuisineLabel(name, location) {
+  const lower  = (name || '').toLowerCase();
+  const entry  = CUISINE_KEYWORDS.find(e => e.k.some(k => lower.includes(k)));
+  const cuisine= entry ? entry.c : 'Multi-cuisine';
+  const area   = location || AREA_FALLBACKS[areaIdx++ % AREA_FALLBACKS.length];
+  return `${cuisine} · ${area}`;
+}
+
+/* Clear loading placeholder immediately — live data paints on first fetch */
+document.addEventListener('DOMContentLoaded', () => {
+  // rest-list already has a minimal placeholder; fetchAndUpdate replaces it
+});
+
+/* ─────────────────────────────────────────────────────────────────────────
+   HEATMAP  (purely client-side, unchanged logic)
+───────────────────────────────────────────────────────────────────────── */
+const hm   = document.getElementById('heatmap');
+const vals = [
+  [120,145,180,200,350,480,510],
+  [100,130,170,190,320,460,490],
+  [140,160,190,220,370,500,520],
+  [110,140,175,205,340,470,500],
+  [130,155,185,215,360,490,510],
+  [160,180,210,240,400,520,540],
+  [ 90,110,150,170,290,420,450],
+];
+const hmCells = [];
+vals.forEach(row => row.forEach(v => {
+  const d   = document.createElement('div');
+  d.className = 'hm-cell';
+  const pct = v / 540;
+  // White (low) → pale pink → deep magenta (high)
+  const r   = Math.round(255 - pct * (255 - 151));   // 255 → 151
+  const g   = Math.round(255 - pct * (255 -   7));   // 255 →   7
+  const b   = Math.round(255 - pct * (255 -  71));   // 255 →  71
+  const alpha = pct < .05 ? 0.08 : (0.15 + pct * 0.85);
+  d.style.background = `rgba(${r},${g},${b},${alpha.toFixed(2)})`;
+  d.style.border = `1px solid rgba(151,7,71,${(0.08 + pct * 0.25).toFixed(2)})`;
+  hm.appendChild(d);
+  hmCells.push({ el: d, base: pct });
+}));
+
+// Subtle heatmap shimmer — picks a random cell and briefly brightens it
+function shimmerHeatmap() {
+  const idx  = Math.floor(Math.random() * hmCells.length);
+  const cell = hmCells[idx];
+  const bump = Math.min(1, cell.base + 0.2);
+  const r = Math.round(255 - bump * (255 - 151));
+  const g = Math.round(255 - bump * (255 -   7));
+  const b = Math.round(255 - bump * (255 -  71));
+  cell.el.style.background = `rgba(${r},${g},${b},${(0.15 + bump * 0.85).toFixed(2)})`;
+  setTimeout(() => {
+    const p = cell.base;
+    const or = Math.round(255 - p * (255 - 151));
+    const og = Math.round(255 - p * (255 -   7));
+    const ob = Math.round(255 - p * (255 -  71));
+    const oa = p < .05 ? 0.08 : (0.15 + p * 0.85);
+    cell.el.style.background = `rgba(${or},${og},${ob},${oa.toFixed(2)})`;
+  }, 600);
+}
+setInterval(shimmerHeatmap, 900);
+
+/* ─────────────────────────────────────────────────────────────────────────
+   ORDERS / HOUR  LINE CHART  (keeps original shape; labels updated from API)
+───────────────────────────────────────────────────────────────────────── */
+const hours = ['8am','9am','10am','11am','12pm','1pm','2pm','3pm','4pm','5pm','6pm','7pm','8pm','9pm'];
+const CHART_COLORS = [
+  { border:'#970747', bg:'rgba(151,7,71,.07)'  },
+  { border:'#c0306e', bg:'rgba(192,48,110,.05)' },
+  { border:'#e07090', bg:'rgba(224,112,144,.05)' },
+];
+// Base curves (shape stays the same; scale shifts with real orders)
+const BASE_CURVES = [
+  [120,180,240,310,520,610,580,490,440,390,520,680,750,610],
+  [ 80,130,200,280,460,540,510,430,380,340,460,590,640,530],
+  [ 60, 90,150,210,380,440,420,360,310,270,380,480,520,440],
+];
+const lineCtx  = document.getElementById('lineChart').getContext('2d');
+const lineChart = new Chart(lineCtx, {
+  type: 'line',
+  data: {
+    labels: hours,
+    datasets: BASE_CURVES.map((data, i) => ({
+      label          : ['—','—','—'][i],
+      data,
+      borderColor    : CHART_COLORS[i].border,
+      backgroundColor: CHART_COLORS[i].bg,
+      tension        : .4,
+      pointRadius    : 0,
+      borderWidth    : 2,
+    })),
+  },
+  options: {
+    responsive       : true,
+    maintainAspectRatio: false,
+    plugins : { legend: { labels: { color:'#7a4060', font:{ size:10 } } } },
+    scales  : {
+      x: { ticks:{ color:'#7a4060', font:{ size:9 } }, grid:{ color:'rgba(151,7,71,.08)' } },
+      y: { ticks:{ color:'#7a4060', font:{ size:9 } }, grid:{ color:'rgba(151,7,71,.08)' } },
+    },
+  },
+});
+
+/* ─────────────────────────────────────────────────────────────────────────
+   SPARKLINE  (real-time rating trend)
+───────────────────────────────────────────────────────────────────────── */
+const SPARK_LEN  = 40;
+const sparkData  = Array.from({ length: SPARK_LEN }, (_, i) =>
+  parseFloat((7 + Math.sin(i*.3)*.5 + Math.random()*.3).toFixed(1))
+);
+const sparkCtx   = document.getElementById('sparkChart').getContext('2d');
+const sparkChart = new Chart(sparkCtx, {
+  type : 'line',
+  data : {
+    labels  : sparkData.map((_, i) => i),
+    datasets: [{
+      data           : sparkData,
+      borderColor    : '#970747',
+      backgroundColor: 'rgba(151,7,71,.06)',
+      tension        : .4,
+      pointRadius    : 0,
+      borderWidth    : 1.5,
+      fill           : true,
+    }],
+  },
+  options: {
+    responsive       : true,
+    maintainAspectRatio: false,
+    plugins : { legend: { display: false } },
+    scales  : {
+      x: { display: false },
+      y: { min:6.5, max:9.5,
+           ticks:{ color:'#7a4060', font:{ size:9 } },
+           grid :{ color:'rgba(151,7,71,.08)' } },
+    },
+    animation: { duration: 300 },
+  },
+});
+
+/* ─────────────────────────────────────────────────────────────────────────
+   KAFKA EVENT STREAM
+   Static templates act as the fallback / background cadence.
+   Real data from the API is injected as a "Review ingested" event.
+───────────────────────────────────────────────────────────────────────── */
+const staticEvents = [
+  { t:'Kafka message',    d:'Partition 3 | Offset 847291 | restaurant-reviews',            c:'#4a9eff' },
+  { t:'Spark aggregation',d:'Window closed: avg_rating=8.7, count=1247',                    c:'#f5a623' },
+  { t:'Trending alert',   d:'Smoke House Deli +340% orders vs last hour',                   c:'#ff6b6b' },
+  { t:'HDFS write',       d:'Flushed 5000 records to /data/reviews/dt=2024-11',             c:'#8b94a8' },
+  { t:'Hive query',       d:'SELECT cuisine, AVG(rating) GROUP BY cuisine — 0.8s',          c:'#cd7f32' },
+  { t:'Sentiment NLP',    d:'Positive surge detected: keywords [delicious, amazing]',       c:'#3ecf8e' },
+];
+let staticIdx = 0;
+
+function addEvent(override) {
+  const el  = document.getElementById('events');
+  const now = new Date();
+  const ts  = `${now.getHours()}:${String(now.getMinutes()).padStart(2,'0')}:${String(now.getSeconds()).padStart(2,'0')}`;
+  const ev  = override || staticEvents[staticIdx++ % staticEvents.length];
+  const div = document.createElement('div');
+  div.className = 'event-item';
+  div.innerHTML = `<div class="evt-dot" style="background:${ev.c}"></div>`
+    + `<div><div class="evt-text">${ev.t}: ${ev.d}</div><div class="evt-time">${ts}</div></div>`;
+  el.insertBefore(div, el.firstChild);
+  while (el.children.length > 10) el.removeChild(el.lastChild);
+}
+// Prime the list with two static events immediately
+addEvent(); addEvent();
+// Background cadence: static events every 1.4 s (same as original)
+setInterval(addEvent, 1400);
+
+/* ─────────────────────────────────────────────────────────────────────────
+   REVIEWS INGESTED counter
+───────────────────────────────────────────────────────────────────────── */
+let reviewCount      = 248391;   // seed matches original display
+let reviewsPerCycle  = 120;      // updated from API data
+
+function bumpReviewCount() {
+  // Simulate growth proportional to real order velocity
+  const increment = Math.round(reviewsPerCycle * (0.85 + Math.random() * 0.3));
+  reviewCount += increment;
+  document.getElementById('kpi1').textContent = reviewCount.toLocaleString();
+  const perMin = Math.round(increment * 30); // extrapolate to per-minute
+  document.getElementById('kpi1c').textContent = `▲ ${perMin.toLocaleString()} this min`;
+}
+
+/* ─────────────────────────────────────────────────────────────────────────
+   TOP TRENDING RESTAURANTS renderer
+   Preserves exact HTML structure and every CSS class from the original.
+───────────────────────────────────────────────────────────────────────── */
+// Keeps last-known rating per restaurant so the score column stays stable
+const ratingCache = {};
+
+function renderRestaurantList(topList, latestData) {
+  // Update rating cache from latest API field if present
+  if (latestData?.restaurant && latestData?.rating != null) {
+    ratingCache[latestData.restaurant] = latestData.rating;
+  }
+
+  const container = document.getElementById('rest-list');
+  const maxOrders = topList.reduce((m, r) => Math.max(m, r.orders || 0), 1);
+
+  const html = topList.map((r, i) => {
+    const rankCls  = RANK_CLASS[i] || 'rn';
+    const barPct   = Math.round(((r.orders || 0) / maxOrders) * 100);
+    const thumb    = getThumb(r.name);
+    const cuisine  = getCuisineLabel(r.name, r.location || null);
+
+    // Score: use cached real rating (API /5 scale → display as-is with one decimal)
+    // or derive proportionally from order rank (7.0–9.9 range)
+    let score;
+    if (ratingCache[r.name] != null) {
+      score = parseFloat(ratingCache[r.name]).toFixed(1);
+    } else {
+      // Proportional fallback: #1 gets 9.5, last gets ~7.5
+      score = (9.5 - (i * (2.0 / Math.max(topList.length - 1, 1)))).toFixed(1);
+    }
+
+    return `<div class="rest-row">` +
+      `<div class="rank ${rankCls}">${i + 1}</div>` +
+      `<div class="rest-thumb"><img src="${thumb}" alt="${r.name}" loading="lazy"></div>` +
+      `<div class="rest-info">` +
+        `<div class="rest-name">${r.name}</div>` +
+        `<div class="rest-cuisine">${cuisine}</div>` +
+      `</div>` +
+      `<div class="rest-metrics">` +
+        `<div class="rest-score">${score}</div>` +
+        `<div class="rest-orders">${(r.orders || 0).toLocaleString()} orders</div>` +
+        `<div class="bar-wrap"><div class="bar-fill" style="width:${barPct}%"></div></div>` +
+      `</div>` +
+    `</div>`;
+  }).join('');
+
+  // Only touch DOM if content actually changed — prevents flicker
+  if (container.innerHTML !== html) container.innerHTML = html;
+}
+
+/* ─────────────────────────────────────────────────────────────────────────
+   ORDERS/HOUR CHART  updater
+   Scales the three base curves by the ratio of real vs. seed order counts,
+   keeping the familiar shape while reflecting live magnitudes.
+───────────────────────────────────────────────────────────────────────── */
+const SEED_ORDERS = [2341, 1987, 1654];  // matches original static data peak hours
+
+function updateLineChart(topList) {
+  const top3 = topList.slice(0, 3);
+  top3.forEach((r, i) => {
+    const ratio = r.orders / (SEED_ORDERS[i] || 1);
+    lineChart.data.datasets[i].label = r.name;
+    lineChart.data.datasets[i].data  = BASE_CURVES[i].map(v =>
+      Math.round(v * ratio)
+    );
+  });
+  lineChart.update('none');  // suppress animation for smoothness
+}
+
+/* ─────────────────────────────────────────────────────────────────────────
+   MAIN FETCH + UPDATE LOOP  — polls GET /data every 2 seconds
+───────────────────────────────────────────────────────────────────────── */
+let tick       = 0;
+let lastLatest = null;   // avoid duplicate events if API returns same record
+
+async function fetchAndUpdate() {
+  let data = null;
+
+  try {
+    const res = await fetch('/data', { cache: 'no-store' });
+    if (res.ok) data = await res.json();
+  } catch (_) {
+    // Network unavailable — fall through; local sim keeps the UI alive
+  }
+
+  /* ── A. Reviews Ingested (KPI counter) ── */
+  if (data?.top?.length) {
+    // Use total orders across top list as a proxy for ingestion velocity
+    const totalOrders   = data.top.reduce((s, r) => s + (r.orders || 0), 0);
+    reviewsPerCycle     = Math.max(60, Math.round(totalOrders / 80));
+  }
+  bumpReviewCount();
+
+  /* ── B. Kafka Events/sec KPI (cosmetic sim, same as original) ── */
+  document.getElementById('kpi3').textContent = Math.round(100 + Math.random() * 60);
+
+  /* ── C. Sentiment bars (cosmetic sim, same as original) ── */
+  const pos = 62 + Math.round(Math.random() * 5);
+  const neg = 12 + Math.round(Math.random() * 4);
+  const neu = 100 - pos - neg;
+  document.getElementById('s-pos').style.width   = pos + '%';
+  document.getElementById('s-pos-v').textContent = pos + '%';
+  document.getElementById('s-neu').style.width   = neu + '%';
+  document.getElementById('s-neu-v').textContent = neu + '%';
+  document.getElementById('s-neg').style.width   = neg + '%';
+  document.getElementById('s-neg-v').textContent = neg + '%';
+
+  /* ── D. Real-time Rating Trend sparkline ── */
+  // API rating is on a /5 scale; normalise to our chart's 6.5–9.5 display range
+  let newRating;
+  if (data?.latest?.rating != null) {
+    const r = parseFloat(data.latest.rating);
+    // /5 → multiply by 1.8 to map 1–5 into ~1.8–9.0, then clamp to chart range
+    newRating = parseFloat(Math.min(9.4, Math.max(6.6, r * 1.8)).toFixed(1));
+  } else {
+    newRating = parseFloat((7 + Math.sin(tick * .3) * .5 + Math.random() * .4).toFixed(1));
+  }
+  sparkData.shift();
+  sparkData.push(newRating);
+  sparkChart.data.datasets[0].data = [...sparkData];
+  sparkChart.update('none');
+
+  /* ── E. Orders/Hour chart & Top Restaurants list ── */
+  if (data?.top?.length) {
+    renderRestaurantList(data.top, data.latest || null);
+    updateLineChart(data.top);
+  }
+
+  /* ── G. Kafka Event Stream — inject real restaurant as a live review event ── */
+  if (data?.latest?.restaurant) {
+    const name = data.latest.restaurant;
+    if (name !== lastLatest) {
+      lastLatest = name;
+      const raw   = parseFloat(data.latest.rating) || 3.5;
+      // Star display: rating is /5 → round to nearest 0.5 for star count
+      const stars = Math.round(Math.min(5, Math.max(1, raw)));
+      const starStr = '★'.repeat(stars) + '☆'.repeat(5 - stars);
+      const loc   = data.latest.location ? ` · ${data.latest.location}` : '';
+      addEvent({
+        t: 'Review ingested',
+        d: `${starStr} New review — ${name}${loc}`,
+        c: '#3ecf8e',
+      });
+    }
+  }
+
+  /* ── Timestamps ── */
+  document.getElementById('updated').textContent     = 'Updated 0s ago';
+  document.getElementById('spark-ts').textContent    = 'Last update: ' + new Date().toLocaleTimeString();
+
+  tick++;
+}
+
+// Kick off immediately, then every 2 seconds
+fetchAndUpdate();
+setInterval(fetchAndUpdate, 2000);
+</script>
+</body>
+</html>
